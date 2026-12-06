@@ -1,0 +1,7 @@
+# Exact pinned runtime environment for ACDCR Second-Runtime Conformance
+openai-agents==0.0.19
+openai==1.99.9
+mcp==1.30.0
+pydantic==2.14.4
+httpx==0.29.0
+anyio==4.16.0
