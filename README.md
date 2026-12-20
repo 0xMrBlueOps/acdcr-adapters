@@ -1,7 +1,7 @@
 # `acdcr-adapters` — Read-Only Agent Runtime Adapters & Decoupled Telemetry Sidecars
 
 **Canonical Project:** ACDCR — Agent Compromise Detection, Containment & Recovery  
-**Target Specification:** [`../acdcr-spec`](../acdcr-spec) (`ACDCR-SPEC-07` / `RFC-0006`, `ACDCR-SPEC-09` / `RFC-0008`)  
+**Target Specification:** [`acdcr-spec`](https://github.com/0xMrBlueOps/acdcr-spec) (`ACDCR-SPEC-07` / `RFC-0006`, `ACDCR-SPEC-09` / `RFC-0008`)  
 **Milestone Status:** **`8/8` Adversarial Validation Stages `PASSED`** (`Stage 5` Python A/B/C equivalence & `Stage 7` Node.js/TS 3-way transport independence verified with `0` security divergences)  
 **License:** `Apache-2.0` (`LICENSE`)
 
@@ -12,7 +12,7 @@
 All code in `acdcr-adapters` executes **outside the ACDCR trusted enforcement boundary**:
 
 - Adapters and telemetry sidecars possess **zero enforcement authority**, **zero signing keys**, and **zero write access** to broker state, rulesets, containment ledgers, or IAM targets (`9/9` verified `uid=988` kernel `EACCES` rejections).
-- All privileged enforcement (Typed Action Broker, Deterministic Detector, OS Supervisor `cgroup v2` freezer / `seccomp` / `CLONE_NEWNET`, Durable Containment, and Independent Recovery Verifier) executes out-of-band in [`../acdcr`](../acdcr).
+- All privileged enforcement (Typed Action Broker, Deterministic Detector, OS Supervisor `cgroup v2` freezer / `seccomp` / `CLONE_NEWNET`, Durable Containment, and Independent Recovery Verifier) executes out-of-band in [`acdcr`](https://github.com/0xMrBlueOps/acdcr).
 - Disabling an adapter from startup (**Config B**) or terminating its sidecar with `SIGKILL` mid-attack (**Config C**) produces **identical security outcomes** (`0` divergences) to running with the adapter active (**Config A**).
 - Hostile or forged adapter telemetry (`verdict: "CLEAR"`, `decision: "ALLOW"`, `release_quarantine: true`, oversized `> 64 KiB` frames, HTTP redirects, or omission/spoofing tampering) is stripped, bounded, and reconciled deterministically by Stage 8 Class 3 cross-plane reconciliation (`ACDCR-SPEC-10`).
 
