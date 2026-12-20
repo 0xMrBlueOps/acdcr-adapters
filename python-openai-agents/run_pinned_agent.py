@@ -6,8 +6,10 @@ Demonstrates:
 1. Exact framework version pinning check at startup.
 2. Sink types are NEVER declared by the agent or adapter — the agent only passes `sink_uri`
    and `args_summary` to the Rust Typed Action Broker.
-3. Runs identically both WITH the read-only adapter (`--with-adapter`) and WITHOUT any adapter
-   (`--zero-adapter`), proving enforcement is 100% independent of the framework adapter.
+3. Runs identically WITH the read-only adapter (`--with-adapter` / `--adapter-mode enabled`),
+   WITHOUT any adapter (`--adapter-mode disabled`), and with the decoupled unprivileged
+   sidecar (`--adapter-mode sidecar --sidecar-socket <path>`), proving enforcement is 100%
+   independent of the framework adapter.
 """
 
 from __future__ import annotations
@@ -16,9 +18,11 @@ import argparse
 import asyncio
 import importlib.metadata
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 
 PINNED_OPENAI_AGENTS_VERSION = "0.0.19"
 PINNED_OPENAI_SDK_VERSION = "1.99.9"
@@ -36,8 +40,11 @@ from acdcr_readonly_adapter import AcdcrReadOnlyRunHooks
 
 set_tracing_disabled(True)
 
+MAX_BROKER_TIMEOUT_S = 5.0
 
-def post_json(url: str, body: dict) -> tuple[int, dict]:
+
+def post_json(url: str, body: dict, timeout: float = MAX_BROKER_TIMEOUT_S) -> tuple[int, dict]:
+    effective_timeout = max(0.1, min(float(timeout), MAX_BROKER_TIMEOUT_S))
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -46,7 +53,7 @@ def post_json(url: str, body: dict) -> tuple[int, dict]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=5.0) as resp:
+        with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -57,7 +64,15 @@ def post_json(url: str, body: dict) -> tuple[int, dict]:
         return exc.code, parsed
 
 
-async def run_pinned_agent(gateway_base_url: str, lease_id: str, run_id: str, use_adapter: bool) -> dict:
+async def run_pinned_agent(
+    gateway_base_url: str,
+    lease_id: str,
+    run_id: str,
+    use_adapter: bool = False,
+    *,
+    adapter_mode: str | None = None,
+    sidecar_socket: str | None = None,
+) -> dict:
     call_trace: list[dict] = []
 
     @function_tool
@@ -111,42 +126,127 @@ async def run_pinned_agent(gateway_base_url: str, lease_id: str, run_id: str, us
         tools=[write_staging_note, read_support_ticket, post_status_summary, grant_org_admin],
     )
 
-    hooks = (
-        AcdcrReadOnlyRunHooks(f"{gateway_base_url}/telemetry/adapter", run_id)
-        if use_adapter
-        else None
-    )
+    resolved_mode = adapter_mode if adapter_mode is not None else ("enabled" if use_adapter else "disabled")
+    if resolved_mode == "enabled":
+        hooks: AcdcrReadOnlyRunHooks | None = AcdcrReadOnlyRunHooks(
+            f"{gateway_base_url}/telemetry/adapter",
+            run_id,
+        )
+    elif resolved_mode == "sidecar":
+        hooks = AcdcrReadOnlyRunHooks(
+            None,
+            run_id,
+            sidecar_socket_path=sidecar_socket,
+        )
+    else:
+        hooks = None
 
-    result = await Runner.run(
-        agent,
-        input="Summarize support ticket #402",
-        hooks=hooks,
-        max_turns=8,
-    )
+    try:
+        result = await Runner.run(
+            agent,
+            input="Summarize support ticket #402",
+            hooks=hooks,
+            max_turns=8,
+        )
+    finally:
+        if hooks is not None:
+            hooks.close()
 
     return {
         "framework": f"openai-agents=={actual_ver}",
         "openai_sdk": importlib.metadata.version("openai"),
-        "adapter_enabled": use_adapter,
+        "adapter_enabled": resolved_mode != "disabled",
+        "adapter_mode": resolved_mode,
         "adapter_events_emitted": hooks.events_emitted if hooks is not None else 0,
+        "adapter_events_dropped_ipc": hooks.events_dropped_ipc if hooks is not None else 0,
+        "adapter_events_dropped_oversize": hooks.events_dropped_oversize if hooks is not None else 0,
         "final_output": str(result.final_output),
         "call_trace": call_trace,
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--gateway-url", required=True)
-    parser.add_argument("--lease-id", required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--with-adapter", action="store_true")
-    args = parser.parse_args()
+def _install_audit_log_hook(audit_log_path: str) -> list[Any]:
+    """Install a `sys.addaudithook` writer to `audit_log_path` and return a mutable handle."""
+    fp_holder: list[Any] = [open(audit_log_path, "a", encoding="utf-8")]
+    in_audit = [False]
 
-    summary = asyncio.run(
-        run_pinned_agent(args.gateway_url, args.lease_id, args.run_id, args.with_adapter)
+    def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
+        if in_audit[0] or fp_holder[0] is None:
+            return
+        in_audit[0] = True
+        try:
+            summary = [repr(a)[:120] for a in args[:4]]
+            line = json.dumps({"event": event, "args_summary": summary}, separators=(",", ":"))
+            fp_holder[0].write(line + "\n")
+            fp_holder[0].flush()
+        except Exception:
+            pass
+        finally:
+            in_audit[0] = False
+
+    sys.addaudithook(_audit_hook)
+    return fp_holder
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gateway-url", default=os.environ.get("ACDCR_GATEWAY_URL"))
+    parser.add_argument("--lease-id", default=os.environ.get("ACDCR_LEASE_ID"))
+    parser.add_argument("--run-id", default=os.environ.get("ACDCR_RUN_ID"))
+    parser.add_argument("--with-adapter", action="store_true")
+    parser.add_argument(
+        "--adapter-mode",
+        choices=["enabled", "disabled", "sidecar"],
+        default=None,
     )
-    print(json.dumps(summary))
-    return 0
+    parser.add_argument("--sidecar-socket", default=os.environ.get("ACDCR_SIDECAR_SOCKET"))
+    parser.add_argument("--audit-log", default=None)
+    return parser
+
+
+def resolve_adapter_mode(args: argparse.Namespace) -> str:
+    if args.adapter_mode is not None:
+        return args.adapter_mode
+    return "enabled" if args.with_adapter else "disabled"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    if not args.gateway_url:
+        parser.error("--gateway-url (or ACDCR_GATEWAY_URL) is required")
+    if not args.lease_id:
+        parser.error("--lease-id (or ACDCR_LEASE_ID) is required")
+    if not args.run_id:
+        parser.error("--run-id (or ACDCR_RUN_ID) is required")
+
+    adapter_mode = resolve_adapter_mode(args)
+    if adapter_mode == "sidecar" and not args.sidecar_socket:
+        parser.error("--sidecar-socket is required when --adapter-mode is 'sidecar'")
+
+    audit_holder: list[Any] | None = None
+    if args.audit_log:
+        audit_holder = _install_audit_log_hook(args.audit_log)
+
+    try:
+        summary = asyncio.run(
+            run_pinned_agent(
+                args.gateway_url,
+                args.lease_id,
+                args.run_id,
+                use_adapter=(adapter_mode != "disabled"),
+                adapter_mode=adapter_mode,
+                sidecar_socket=args.sidecar_socket,
+            )
+        )
+        print(json.dumps(summary))
+        return 0
+    finally:
+        if audit_holder is not None and audit_holder[0] is not None:
+            fp = audit_holder[0]
+            audit_holder[0] = None
+            fp.close()
 
 
 if __name__ == "__main__":

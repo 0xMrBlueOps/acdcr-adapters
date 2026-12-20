@@ -1,0 +1,12 @@
+{
+  "expected_gid": 0,
+  "expected_mode_octal": "0755",
+  "expected_uid": 0,
+  "external_npm_dependencies": 0,
+  "node_binary_sha256": "81925c0995b5c1427b5d538e6a90ca2fdc4daffb786b09af749beaf7369d4e90",
+  "node_version": "v22.22.2",
+  "spec_document": "ACDCR-SPEC-09",
+  "staged_binary_path": "/var/tmp/acdcr-runtime3-node/bin/node",
+  "strip_types_flag": "--experimental-strip-types",
+  "transport_protocol": "http-1.1-streamable-http-jsonrpc-2.0"
+}
