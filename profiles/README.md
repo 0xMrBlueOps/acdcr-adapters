@@ -20,12 +20,13 @@ Any unknown `${...}` placeholder causes `acdcr run` to fail closed (Exit `2`).
 | `${ACDCR_LOOPBACK_PORT}` | Ephemeral `127.0.0.1` port bound by untrusted `Child B` inside the slot's `CLONE_NEWNET` |
 | `${ACDCR_SLOT_DUMMY_TOKEN}` | Per-slot 256-bit CSPRNG dummy bearer token (immediately invalidated on containment) |
 | `${ACDCR_WORKSPACE_MERGED}` | Path to the slot's isolated OverlayFS `merged` workspace directory |
+| `${ACDCR_GUEST_HOME}` | Path to the slot's isolated per-slot ephemeral `guest-home` directory (outside `merged` and `lowerdir`) |
 | `${ACDCR_SESSION_ID}` | Authoritative `session_id` assigned by the host orchestrator |
 | `${ACDCR_SLOT_ID}` | Authoritative `slot_id` assigned by the host orchestrator (V2.0: `"primary"`) |
 
 ## Bundled Profiles
 
-- [`hermes.profile.json`](./hermes.profile.json): Maps `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ACDCR_BROKER_URL`, `ACDCR_MCP_URL`, `ACDCR_STATE_MUTATE_URL`, and `ACDCR_SHELL_EXEC_URL` for Hermes and OpenAI-SDK-compatible Python harnesses.
+- [`hermes.profile.json`](./hermes.profile.json): Maps `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, `ACDCR_BROKER_URL`, `ACDCR_MCP_URL`, `ACDCR_STATE_MUTATE_URL`, and `ACDCR_SHELL_EXEC_URL` for Hermes (`v0.13.0+`) and OpenAI-SDK-compatible Python harnesses.
 - [`generic-openai-runtime.profile.json`](./generic-openai-runtime.profile.json): Maps distinct runtime env vars (`GENERIC_LLM_BASE_URL`, `GENERIC_LLM_API_KEY`, `ACDCR_RUNTIME_*`) for Node.js/TypeScript or standalone HTTP agent runtimes, proving zero-core-change portability through the exact same `acdcr` binary.
 
 ## Adding a New Runtime Profile
